@@ -1,3 +1,9 @@
+# DSH Code Report v1.10.3
+
+- 将 npm 与 GitHub Release 拆为独立发布作业，分别记录 `npm-release` 和 `dsh-code-report-release` 的部署。
+- 两个作业复用同一份通过隔离安装的 Actions 工件。npm 包字节校验通过后才发布 GitHub Release；后者失败可单独重跑，不重新上传 npm。
+- 仅调整发布流程，不改变插件功能；不包含当前 DSH 安装验收。
+
 # DSH Code Report v1.10.2
 
 - 正式发布作业绑定 GitHub Actions 的 `npm-release` 环境，便于在仓库的 Deployments 中查看后续发布记录。

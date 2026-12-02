@@ -81,18 +81,16 @@ jobs:
           path: ${{ runner.temp }}/dsh-code-report-browser-results
           if-no-files-found: warn
           retention-days: 14
-  release:
+  prepare_release:
     if: startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || inputs.publish)
     needs: [test, browser]
     runs-on: ubuntu-latest
-    environment: npm-release
-    timeout-minutes: 45
+    timeout-minutes: 15
     permissions:
-      contents: write
+      contents: read
       actions: read
-    concurrency:
-      group: release-${{ github.ref }}
-      cancel-in-progress: false
+    outputs:
+      artifact-id: ${{ steps.tested-package.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,7 +99,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org/
           cache: npm
       - run: node scripts/verify-tag.mjs
       - name: Select original tested package (including earlier attempts)
@@ -120,23 +117,63 @@ jobs:
             }).filter(({artifact, attempt}) => artifact.workflow_run?.head_sha === context.sha && attempt > 0 && attempt <= Number(process.env.GITHUB_RUN_ATTEMPT));
             candidates.sort((a, b) => a.attempt - b.attempt);
             if (!candidates.length || candidates[0].artifact.expired) throw new Error('No original tested matrix package available for this run');
-            core.setOutput('artifact-id', String(candidates[0].artifact.id));
+            const id = candidates[0].artifact.id;
+            if (!Number.isSafeInteger(id) || id < 1) throw new Error('Invalid tested artifact ID');
+            core.info(`Selected original artifact ${id} (attempt ${candidates[0].attempt})`);
+            core.setOutput('artifact-id', String(id));
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ steps.tested-package.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
           merge-multiple: true
           path: release/
       - run: sha256sum --check SHA256SUMS.txt
         working-directory: release
       - run: npm ci --include=dev --ignore-scripts
       - run: npm run test:install
-      - name: Preserve exact release artifact
+      - name: Preserve exact release artifact as evidence
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ github.ref_name }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: release/
           if-no-files-found: error
           retention-days: 30
+  publish_npm:
+    needs: prepare_release
+    runs-on: ubuntu-latest
+    environment: npm-release
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: npm-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+      - run: node scripts/verify-tag.mjs
+      - name: Require pinned artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.prepare_release.outputs.artifact-id }}
+        shell: bash
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare_release.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          merge-multiple: true
+          path: release/
+      - run: sha256sum --check SHA256SUMS.txt
+        working-directory: release
       - name: Publish npm first
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_AUTOMATION_TOKEN }}
@@ -145,6 +182,42 @@ jobs:
           set -euo pipefail
           npm run release:npm
       - name: Verify npm artifact bytes
+        run: node scripts/verify-published.mjs
+  publish_github:
+    needs: [prepare_release, publish_npm]
+    runs-on: ubuntu-latest
+    environment: dsh-code-report-release
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: dsh-code-report-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/verify-tag.mjs
+      - name: Require pinned artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.prepare_release.outputs.artifact-id }}
+        shell: bash
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare_release.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          merge-multiple: true
+          path: release/
+      - run: sha256sum --check SHA256SUMS.txt
+        working-directory: release
+      - name: Recheck npm artifact without release credentials
         run: node scripts/verify-published.mjs
       - name: Publish GitHub Release using identical artifact
         env:

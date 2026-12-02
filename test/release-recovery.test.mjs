@@ -17,7 +17,7 @@ async function selectTestedArtifact(artifacts,attempt=2){
  const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
  await new AsyncFunction('github','context','core','process',script.replace(/^            /gm,''))(
   github,{repo:{owner:'fixture',repo:'report'},runId:123,sha:'a'.repeat(40)},
-  {setOutput:(key,value)=>{assert.equal(key,'artifact-id');selected=value;}},
+  {info:()=>{},setOutput:(key,value)=>{assert.equal(key,'artifact-id');selected=value;}},
   {env:{GITHUB_RUN_ATTEMPT:String(attempt)}});
  return selected;
 }
