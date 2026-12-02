@@ -1,7 +1,11 @@
-# DSH Code Report v1.10.1
+# DSH Code Report v1.10.2
 
 - 正式发布作业绑定 GitHub Actions 的 `npm-release` 环境，便于在仓库的 Deployments 中查看后续发布记录。
-- 仅调整发布流程，插件功能不变；不会补记历史部署。
+- 将安装示例与包版本同步；插件功能不变，不补记历史部署。
+
+# DSH Code Report v1.10.1
+
+- 安装示例与包版本不一致，未通过发布门禁。标签保留，未发布 npm 安装包。
 
 # DSH Code Report v1.10.0
 
