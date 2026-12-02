@@ -67,6 +67,22 @@ for(const reportSaveFailure of [false,true])test('report workspace save status s
  expect((await stats(page)).modelCalls).toBe(1);await expect(page.getByRole('button',{name:'下载 .md 文件',exact:true})).toBeEnabled();
 });
 
+test('saved reports reopen after refresh without replacing current workspace output',async({page})=>{
+ const first={id:'one',savedAt:'2026-12-02T01:00:00.000Z',sizeBytes:200,markdown:'# 第一份正式稿\n\n## 本次比较范围\n\n- 第一份比较'};
+ const second={id:'two',savedAt:'2026-12-02T02:00:00.000Z',sizeBytes:220,markdown:'# 第二份正式稿\n\n## 本次比较范围\n\n- 第二份比较'};
+ await open(page,{reportHistory:{'G:/fixture/a':[second,first]}});
+ await selectGit(page);await collect(page);
+ const details=page.locator('.cr-report-history'),summary=details.locator('summary'),history=details.getByRole('region',{name:'历史报告正文'});
+ expect((await stats(page)).calls.some(call=>call.endpoint.startsWith('report-history'))).toBe(false);
+ await summary.click();await details.getByRole('button',{name:/打开历史报告 .* one/}).click();
+ await expect(history).toContainText('第一份比较');await expect(report(page).first()).toContainText('本地证据');
+ await page.reload();await summary.click();await details.getByRole('button',{name:/打开历史报告 .* two/}).click();
+ await expect(history).toContainText('第二份比较');
+ await page.evaluate(()=>window.fixture.switchSession('b'));await expect(history).toHaveCount(0);await summary.click();
+ await expect(details).toContainText('此工作区没有已保存的正式报告');
+ expect((await stats(page)).modelCalls).toBe(0);
+});
+
 test('configuration load and save use current workspace RPC, not browser storage',async({page})=>{
  await open(page);await selectGit(page);const title=page.getByRole('textbox',{name:'报告标题',exact:true});
  await title.fill('工作目录 A');await page.getByRole('button',{name:'保存配置',exact:true}).click();
@@ -328,8 +344,29 @@ for(const declaration of ['client|../private.h','missing|sdk/','client|sdk/*.h',
 test('reader downloads omit appendices for current and retained reports without changing internal evidence',async({page})=>{
  const rich='# 模型报告 a\n\n## 本次比较范围\n项目 A：a → b\n## 改动内容\n模型报告 a\n## QA 测试范围\n- 测试显示 [1](#evidence-1)\n\n<details>\n<summary>技术附录：证据与覆盖记录</summary>\n\nINTERNAL_TEXT hash-value\n</details>\n\n<details>\n<summary>采集附录：固定版本、完整文件清单与限制</summary>\n\nINTERNAL_PATH\n</details>';
  await open(page,{richReport:rich});await selectGit(page);await collect(page);await consent(page).check();await generate(page).click();await expect(report(page)).toContainText('模型报告 a');await expect(page.locator('.cr-report-raw')).toHaveCount(0);await expect(report(page)).not.toContainText('INTERNAL_TEXT');
- async function downloadClean(name){const pending=page.waitForEvent('download');await page.getByRole('button',{name,exact:true}).click();const file=await pending;const text=await readFile(await file.path(),'utf8');expect(text).toContain('测试显示');expect(text).toContain('项目 A');expect([...text.matchAll(/^## (.*)$/gm)].map(x=>x[1])).toEqual(['本次比较范围','对外接口变更','QA 测试范围','待补充与待确认','改动内容']);expect(text).not.toMatch(/附录|INTERNAL_|hash-value|#evidence-/);}
- await downloadClean('下载 .md 文件');await page.getByRole('textbox',{name:'报告标题',exact:true}).fill('新范围');await collect(page);await downloadClean('下载上一份模型报告');expect((await stats(page)).modelCalls).toBe(1);
+ async function downloadClean(name){const pending=page.waitForEvent('download');await page.getByRole('button',{name,exact:true}).click();const file=await pending;const text=await readFile(await file.path(),'utf8');expect(text).toContain('测试显示');expect(text).toContain('项目 A');expect([...text.matchAll(/^## (.*)$/gm)].map(x=>x[1])).toEqual(['本次比较范围','对外接口变更','QA 测试范围','待补充与待确认','改动内容']);expect(text).not.toMatch(/附录|INTERNAL_|hash-value|#evidence-/);return text;}
+ const beforeDownload=await stats(page);
+ const first=await downloadClean('下载 .md 文件'),second=await downloadClean('下载 .md 文件');
+ expect(second).toBe(first);expect((await stats(page)).calls).toEqual(beforeDownload.calls);
+ await page.getByRole('textbox',{name:'报告标题',exact:true}).fill('新范围');await collect(page);
+ expect(await downloadClean('下载上一份模型报告')).toBe(first);expect((await stats(page)).modelCalls).toBe(1);
+});
+
+test('internal evidence opens claim locations without changing the formal copy or issuing requests',async({page})=>{
+ const shaA='a'.repeat(40),shaB='b'.repeat(40);
+ const rich=['# 模型报告 a','## 对外接口变更','- 查询接口新增参数 [1](#evidence-1)','## QA 测试范围','- 检查无效参数 [1](#evidence-1)','- 缺失证据场景 [2](#evidence-2)','', '<details>','<summary>技术附录：分片覆盖与证据索引</summary>','','<a id="evidence-1"></a>','','- e-'+ '0'.repeat(32)+'：app / api.ts；version-diff；固定端点 '+shaA+' → '+shaB+'；原始 diff UTF-16 字符偏移（非源码行号/字节） 0–45；@@ -1 +1 @@ PRIVATE_SIGNATURE','PRIVATE_APPENDIX','</details>'].join('\n');
+ await open(page,{richReport:rich});await selectGit(page);await collect(page);await consent(page).check();await generate(page).click();
+ await expect(report(page)).toContainText('查询接口新增参数');
+ const toggle=page.locator('.cr-report-evidence > summary'),details=page.getByRole('region',{name:'内部证据回查'});
+ await expect(details).toHaveCount(0);const before=await stats(page);await toggle.click();
+ await expect(details).toContainText('查询接口新增参数');await expect(details).toContainText('api.ts');await expect(details).toContainText(shaB);
+ await expect(details).not.toContainText(/PRIVATE_SIGNATURE|PRIVATE_APPENDIX/);
+ await details.getByRole('combobox',{name:'正文引用'}).selectOption('2');
+ await expect(details.getByRole('status')).toContainText(/引用 \[2\].*未找到可靠定位/);
+ await expect(details).toContainText('缺失证据场景');await expect(details).not.toContainText('api.ts');
+ const pending=page.waitForEvent('download');await page.getByRole('button',{name:'下载 .md 文件',exact:true}).click();
+ const text=await readFile(await (await pending).path(),'utf8');expect(text).not.toMatch(/#evidence-|PRIVATE_|api[.]ts/);
+ expect((await stats(page)).calls).toEqual(before.calls);
 });
 
 test('modular report preview and download keep each project feature together',async({page})=>{

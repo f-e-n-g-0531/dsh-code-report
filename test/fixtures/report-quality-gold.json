@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "expectedInterfaces": [
+    {
+      "repository": "repo-atlas",
+      "symbol": "ListTiles",
+      "change": "modified",
+      "audience": "public-sdk",
+      "locator": "repo-atlas/sdk/catalog.h@8；repo-atlas/docs/sdk-contract.md",
+      "note": "新增必传声明参数 PageOptions（旧调用整体迁移未证实）"
+    },
+    {
+      "repository": "repo-atlas",
+      "symbol": "RefreshTiles",
+      "change": "added",
+      "audience": "public-sdk",
+      "locator": "repo-atlas/sdk/refresh.h@3；repo-atlas/docs/sdk-contract.md",
+      "note": "新增有 B 侧发布契约的入口"
+    },
+    {
+      "repository": "repo-desk",
+      "symbol": "ClearView",
+      "change": "removed",
+      "audience": "sdk-candidate",
+      "locator": "repo-desk/sdk/desk.h@3",
+      "note": "候选边界内旧声明移除；未提供公开发布证据"
+    }
+  ]
+}

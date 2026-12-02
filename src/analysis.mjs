@@ -1,4 +1,4 @@
-import {prepareEvidenceIndex, evidenceHash, EVIDENCE_FORMAT_VERSION} from './evidence.mjs';
+import {prepareEvidenceIndex, evidenceHash, snapshotHash, EVIDENCE_FORMAT_VERSION} from './evidence.mjs';
 import {markdownText as safe} from './markdown-text.mjs';
 import {buildSingleRequestEvidence} from './single-request.mjs';
 import {renderReadableAnalysis, reportItemGroups, reportItemParts, projectReportItems, renderTopic} from './readable-analysis.mjs';
@@ -57,7 +57,22 @@ function escapedCharacterBytes(character) {
   return utf8(character) + (character.length === 1 && (code < 32 || code === 34 || code === 92 || (code >= 0xd800 && code <= 0xdfff)) ? escapedExtra(character) : 0);
 }
 
-export function createAnalysisPlan(snapshot, {inputBudget = 24000, strategy = 'full', capacity = null} = {}) {
+// Only this module can register a plan for generation reuse. Ordinary plans do not retain a copy.
+const preparedPlans = new WeakMap();
+
+function immutablePlanCopy(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return Object.freeze(value.map(immutablePlanCopy));
+  // Retain non-enumerable batch payloads and the snapshot hash without retaining
+  // mutable references to capacity or snapshot metadata. String primitives are reused.
+  const copy = {};
+  for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
+    Object.defineProperty(copy, key, {value: immutablePlanCopy(descriptor.value), enumerable: descriptor.enumerable});
+  }
+  return Object.freeze(copy);
+}
+
+export function createAnalysisPlan(snapshot, {inputBudget = 24000, strategy = 'full', capacity = null, retainForGeneration = false} = {}) {
   if (!['full', 'single-request'].includes(strategy)) throw fail('analysis-input', '未知分析策略');
   if (!Number.isSafeInteger(inputBudget) || inputBudget < 4000) {
     throw fail('analysis-input', '模型输入估算预算必须是至少 4000 的安全整数（字节，非 token）');
@@ -154,7 +169,13 @@ export function createAnalysisPlan(snapshot, {inputBudget = 24000, strategy = 'f
     outputLowerBound: packed.outputLowerBound, items: index.items.length, totalInputBytes: groups.reduce((sum, group) => sum + group.inputBytes, 0)} : null;
   const plan = {id, strategy, ...(packing?{packing}:{}), mode: strategy, formatVersion: ANALYSIS_PLAN_VERSION, evidenceVersion: EVIDENCE_FORMAT_VERSION, inputBudget, ...(capacity?{capacity}:{}), estimated: true, batches, coverage: {...index.coverage, ...fullCoverage, total: index.items.length, excluded: index.excluded, files}};
   Object.defineProperty(plan, 'snapshotHash', {value: index.snapshotHash, enumerable: false});
-  return plan;
+  if (!retainForGeneration) return plan;
+  const prepared = immutablePlanCopy(plan);
+  // The host annotates this envelope with its selected capacity and model route.
+  const approval = {...prepared};
+  Object.defineProperty(approval, 'snapshotHash', {value: prepared.snapshotHash, enumerable: false});
+  preparedPlans.set(approval, prepared);
+  return approval;
 }
 
 function exactObject(value, keys) {
@@ -433,15 +454,25 @@ function renderAnalysis(plan, completed) {
   return lines.join('\n') + '\n';
 }
 
-export async function analyzeReport(llm, route, snapshot, {signal, plan, completed = new Map(), concurrency = 1, onBatchComplete = () => {}, onProgress = () => {}} = {}) {
+export async function analyzeReport(llm, route, snapshot, {signal, plan, reusePreparedPlan = false, completed = new Map(), concurrency = 1, onBatchComplete = () => {}, onProgress = () => {}} = {}) {
   const accepted = new Map();
   let currentPlan;
   try {
     signal?.throwIfAborted();
     validateRoute(route);
-    currentPlan = createAnalysisPlan(snapshot, {inputBudget: plan?.inputBudget ?? 24000, strategy: plan?.strategy ?? 'full', capacity: plan?.capacity??null});
-    if (plan && (plan.id !== currentPlan.id || (plan.snapshotHash && plan.snapshotHash !== currentPlan.snapshotHash))) {
-      throw fail('analysis-plan', '分析计划与当前证据不一致，请重新规划并确认');
+    const prepared = reusePreparedPlan ? preparedPlans.get(plan) : undefined;
+    if (prepared) {
+      if (plan.id !== prepared.id || plan.inputBudget !== prepared.inputBudget || plan.strategy !== prepared.strategy ||
+          plan.batches !== prepared.batches || plan.coverage !== prepared.coverage ||
+          JSON.stringify(plan.capacity ?? null) !== JSON.stringify(prepared.capacity ?? null) || snapshotHash(snapshot) !== prepared.snapshotHash) {
+        throw fail('analysis-plan', '分析计划与当前证据不一致，请重新规划并确认');
+      }
+      currentPlan = prepared;
+    } else {
+      currentPlan = createAnalysisPlan(snapshot, {inputBudget: plan?.inputBudget ?? 24000, strategy: plan?.strategy ?? 'full', capacity: plan?.capacity??null});
+      if (plan && (plan.id !== currentPlan.id || (plan.snapshotHash && plan.snapshotHash !== currentPlan.snapshotHash))) {
+        throw fail('analysis-plan', '分析计划与当前证据不一致，请重新规划并确认');
+      }
     }
     if (!(completed instanceof Map)) throw fail('analysis-input', '已完成分片必须由宿主提供 Map');
     const known = new Map(currentPlan.batches.map(batch => [batch.id, batch]));
@@ -450,7 +481,7 @@ export async function analyzeReport(llm, route, snapshot, {signal, plan, complet
           entry.formatVersion !== ANALYSIS_PLAN_VERSION || entry.payloadHash !== known.get(id).payloadHash || entry.planId !== currentPlan.id || entry.batchId !== id || entry.provider !== route.provider || entry.model !== route.model) {
         throw fail('analysis-plan', '已完成分片不属于当前计划或模型，不可复用');
       }
-      accepted.set(id, {...entry, analysis: validateAnalysis(entry.analysis, known.get(id).evidenceIds, {normalized: true, requireDispositions: currentPlan.strategy !== 'single-request', evidence: known.get(id).snapshot.evidence, publicApiPaths: snapshot.publicApiPaths ?? []})});
+      accepted.set(id, {...entry, analysis: validateAnalysis(entry.analysis, known.get(id).evidenceIds, {normalized: true, requireDispositions: currentPlan.strategy !== 'single-request', evidence: known.get(id).snapshot.evidence, publicApiPaths: prepared ? known.get(id).snapshot.publicApiPaths : snapshot.publicApiPaths ?? []})});
     }
     if (![1, 2, 3, 4].includes(concurrency)) throw fail('analysis-input', '并发数必须为 1、2、3 或 4');
     const pending = currentPlan.batches.map((batch, index) => ({batch, batchNumber: index + 1})).filter(({batch}) => !accepted.has(batch.id));
@@ -485,7 +516,7 @@ export async function analyzeReport(llm, route, snapshot, {signal, plan, complet
           const response = await consumeStructuredAnalysis(stream, signal);
           let analysis;
           try {
-            analysis = validateAnalysis(response, batch.evidenceIds, {modelReferences, allowIncompleteModel: true, requireDispositions: currentPlan.strategy !== 'single-request', evidence: batch.snapshot.evidence, publicApiPaths: snapshot.publicApiPaths ?? []});
+            analysis = validateAnalysis(response, batch.evidenceIds, {modelReferences, allowIncompleteModel: true, requireDispositions: currentPlan.strategy !== 'single-request', evidence: batch.snapshot.evidence, publicApiPaths: prepared ? batch.snapshot.publicApiPaths : snapshot.publicApiPaths ?? []});
           } catch (error) {
             if (error.code === 'code-report/analysis-reference' && error.details?.referenceFailure) {
               error.details.referenceFailure.batchNumber = batchNumber;

@@ -87,7 +87,7 @@ context 条目的 `encoding` 记录所用编码，`hash` 与 `rawHash` 都校验
 
 generate 必须提供 sessionId、previewId、匹配的 planId、route、sendToModel=true 及由前端先登记的 operationId；派发前重验会话目录和取消。single-request 计划必须恰好一份 payload，宿主同次生成只允许一次 llm.stream 派发，无隐式第二次模型请求或自动重试；再次明确确认仍可能计费。底层适配器或网络重试不能仅由插件 dispatchCount 证明，次数不是供应商计费承诺。模型返回 changes/interfaces/impacts/qa/unknowns 五组内容及 evidenceDispositions 数组。普通项为 text/evidenceIds；interfaces 另含 symbol、declarationEvidenceIds、audience（public-sdk/sdk-candidate/internal/unknown）及 publicBasis。公开条目的 declarationEvidenceIds 必须非空，每份声明证据包含同一 symbol，配置候选边界时每份均在边界内；publicBasis.quote 明确绑定同一 symbol，发布证据与声明同项目，不能借其他接口串证。语言关键字或 SDK/API 泛词不能充当公开符号，无法绑定时降 unknown。public-sdk 必须有 sdk-publication/integration-contract 依据、具体说明、所引正文中的真实 quote 摘录与 evidenceIds；配置候选边界时还须匹配声明证据。`sdk-candidate` 的 `publicBasis` 必须为 `null`，声明须绑定同项目候选边界，并有含该符号的 `version-diff` 增删行；作为候选变更列入第二节，不证明发布身份。DLL 导出宏、public 或跨模块调用不能单独证明公开。internal 移入 changes，unknown 移入 unknowns；不能补造历史契约。full 规范化结果中，每条证据都须被引用或有唯一的 no-conclusion 处置（insufficient-context/non-behavioral/duplicate/unsupported 及具体原因），不得同时引用并处置。首次模型响应可将部分缺字段的接口或未知项降为待确认，并将未处置证据补记为 insufficient-context；已校验检查点不应用此降级，跨片或无效引用仍拒绝。处置完整不保证语义完整。full 可能多次派发并计费，无自动重试。非未知结论必须引用本片有效证据；未知无引用时明确限制。拒绝自由 Markdown、无效引用、工具调用、截断、未 stop 和结束后输出。每片模型输出含推理最多 256 KiB；本次 maxTokens 按宿主请求默认输出配置收紧且最多 32768，缺失时使用 8192；输出额度和容量策略随计划固定。
 
-计划与 checkpoint 格式版本均为 4；计划 ID 绑定证据格式、提示及分片 payload 哈希。已完成片必须校验格式、payloadHash、planId、batchId、provider/model 与条目 schema；旧格式或异内容不复用，不悄悄当成功。
+计划与 checkpoint 格式版本均为 4；计划 ID 绑定证据格式、提示及分片 payload 哈希。已完成片必须校验格式、payloadHash、planId、batchId、provider/model 与条目 schema；旧格式或异内容不复用，不悄悄当成功。默认宿主生成时可复用进程内不可变的已确认计划，但仍重新核对快照内容哈希、模型路由和容量；普通分析调用仍按完整重规划校验。
 
 单次摘要的内部结果可记录已发送的 `evidence.text`、哈希、证据 ID 和 UTF-16 偏移；偏移不是源码行号或字节位置，记录也不是完整原始差异。完整 local manifest 不等于模型收到完整路径元数据或全文。single-request 的 generated/priority 仅为路径启发式，按仓库轮转选取预算内元数据和最多 1024 UTF-16 单元的正文前缀；二进制及识别为生成物的正文不发送。不是语义重要性分析，也不把摘要汇总称为完整跨仓调用图。引用有效只证明定位成立，不证明结论正确；已处理片数不等于代码理解覆盖率。质量评测应人工检查接口漏报、误报、证据支持度及 QA 可执行性，不能只验证 schema。
 
@@ -101,7 +101,7 @@ generate 必须提供 sessionId、previewId、匹配的 planId、route、sendToM
 
 保留路径包含及敏感路径检查、正文读取前排除 .git/.svn、无 shell、Git 环境清理及禁外部 diff/textconv。不是完整密钥扫描，也不保证所有文件替换竞争被隔离。报告使用 React 阅读视图；正式报告不展示原始 Markdown，仅非正式结果可展开原文。正文数字实体只解为文本，源码围栏保持字面内容，任意 HTML、外部图片和链接不执行。下载的阅读器仍有独立安全边界。
 
-固定夹具测试用于证明稳定格式、字节覆盖、结构/引用约束、预算和失败行为；历史发布记录中的 32 场景验证是当时记录，不将它宣称为本次可重跑证明。新增评测样例与逐步验收见 [验收清单](<ACCEPTANCE.md>)。
+固定夹具测试用于证明稳定格式、字节覆盖、结构/引用约束、预算和失败行为；历史发布记录中的 32 场景验证是当时记录，不将它宣称为本次可重跑证明。新增评测样例与逐步验收见 [验收清单](<ACCEPTANCE.md>)；报告质量与人工核对耗时可按 [离线盲评](<REPORT-QUALITY.md>) 记录。`node scripts/benchmark-report-prepare.mjs` 用固定合成快照区分读取、解析、身份哈希与重新规划，并比较保留身份复核后的生成准备阶段；不包含模型或实际业务仓库耗时。
 
 ## 提交与发布
 

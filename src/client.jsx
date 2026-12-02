@@ -2,6 +2,8 @@ import React,{useState,useEffect,useMemo,useCallback,useSyncExternalStore} from 
 import css from './style.css';
 import RepositoryCards from './RepositoryCards.jsx';
 import ReportDocument from './ReportDocument.jsx';
+import ReportHistory from './ReportHistory.jsx';
+import ReportEvidence from './ReportEvidence.jsx';
 import LazyDetails from './LazyDetails.jsx';
 import HelpTip from './HelpTip.jsx';
 import {version} from '../package.json';
@@ -380,6 +382,7 @@ export function apply(ctx){
      {error&&error!==scanError&&<p className="cr-error" role="alert">{error}</p>}
      {latestAnalysis&&result?.kind!=='analysis'&&<p className="cr-stale">上一份成功模型报告仍保留，与当前草稿可能不同。<button onClick={()=>keepResult({...latestAnalysis,stale:true})}>查看上一份模型报告</button><button onClick={()=>downloadMarkdown(latestAnalysis.markdown,latestAnalysis.kind)}>下载上一份模型报告</button></p>}
      {result&&<ReportSection result={result} onClear={clearResult}/>}
+     {!compatibility&&runtime?.capabilities?.reportHistory&&<ReportHistory rpc={rpc} sessionId={session.id}/>}
      </section>
     </>}
    </fieldset>
@@ -392,7 +395,8 @@ export function apply(ctx){
 function restoredNotice(allowSvnNetwork){return allowSvnNetwork?'已从工作目录 .dsh-code-report.json 恢复配置及 SVN 历史访问许可；模型发送仍需确认。':'已从工作目录 .dsh-code-report.json 恢复配置；SVN 访问未授权，模型发送仍需确认。';}
 function scanStateLabel(state){return state==='completed'?'扫描完成 · ':state==='scanning'?'扫描中 · ':state==='failed'?'扫描失败 · ':state==='cancelled'?'扫描已取消 · ':'尚未扫描 · ';}
 function sideLabel(row,side){return row.type==='svn'?row['branch'+side]+' @ r'+row[side.toLowerCase()]:row[side.toLowerCase()];}
-function downloadMarkdown(markdown,kind){const url=URL.createObjectURL(new Blob([reportDownloadText(markdown,kind,{source:"internal"})],{type:'text/markdown;charset=utf-8'}));const anchor=document.createElement('a');anchor.href=url;anchor.download=(kind==='analysis'?'release-report-':kind==='local'?'captured-evidence-':'unclassified-result-')+new Date().toISOString().slice(0,10)+'.md';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function downloadMarkdown(markdown,kind){downloadPreparedMarkdown(reportDownloadText(markdown,kind,{source:"internal"}),kind);}
+function downloadPreparedMarkdown(markdown,kind){const url=URL.createObjectURL(new Blob([markdown],{type:'text/markdown;charset=utf-8'}));const anchor=document.createElement('a');anchor.href=url;anchor.download=(kind==='analysis'?'release-report-':kind==='local'?'captured-evidence-':'unclassified-result-')+new Date().toISOString().slice(0,10)+'.md';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function PreviewSection({preview,busy,expired,useDefaultModel=true,setUseDefaultModel,provider,model,consent,setProvider,setModel,setConsent,generateReason,onGenerate,onCapture,analysisStrategy,onStrategy,inputBudget,budgetValid,planDirty,onBudget,onReplan,compatibility,concurrency,onConcurrency}){
  const plan=preview.analysisPlan,coverage=plan?.coverage||{},single=singleRequest(plan);
  return <fieldset className="cr-panel cr-preview" disabled={!!busy}><legend>4. 确认分析范围</legend>
@@ -461,7 +465,7 @@ function ProgressSection({progress}){
 const ReportSection=React.memo(function ReportSection({result,onClear}){
  const analysis=result.kind==='analysis',local=result.kind==='local';
  const displayMarkdown=useMemo(()=>reportDownloadText(result.markdown,result.kind,{source:"internal"}),[result.markdown,result.kind]);
- return <section className="cr-result" data-kind={result.kind}><div className="cr-actions cr-result-toolbar"><h2>{analysis?'Markdown 报告':local?'采集证据（尚未生成发布报告）':'未分类结果（尚不能确认是发布报告）'}</h2><button onClick={()=>downloadMarkdown(result.markdown,result.kind)}>{analysis?'下载 .md 文件':local?'下载证据清单 .md':'下载未分类结果 .md'}</button><button onClick={()=>onClear(result.kind)}>{analysis?'清除报告':'清除证据结果'}</button></div>
+ return <section className="cr-result" data-kind={result.kind}><div className="cr-actions cr-result-toolbar"><h2>{analysis?'Markdown 报告':local?'采集证据（尚未生成发布报告）':'未分类结果（尚不能确认是发布报告）'}</h2><button onClick={()=>downloadPreparedMarkdown(displayMarkdown,result.kind)}>{analysis?'下载 .md 文件':local?'下载证据清单 .md':'下载未分类结果 .md'}</button><button onClick={()=>onClear(result.kind)}>{analysis?'清除报告':'清除证据结果'}</button></div>
   {analysis&&result.savedReport?.status==='pending'&&<p className="cr-tip" role="status">正在保存报告到工作区；现在也可下载 .md 文件。</p>}
   {analysis&&result.savedReport?.status==='saved'&&<p className="cr-tip" role="status">报告已保存到工作区：<code>{result.savedReport.path}</code>。清除面板报告不会删除磁盘文件。</p>}
   {analysis&&result.savedReport?.status==='failed'&&<p className="cr-error" role="alert">{result.savedReport.message}</p>}
@@ -470,6 +474,8 @@ const ReportSection=React.memo(function ReportSection({result,onClear}){
   {result.stale&&<p className="cr-stale" role="status">{analysis?'已有报告':'已有证据结果'}与当前草稿可能不同，旧结果已保留，可继续下载；重新采集后才用于当前范围分析。</p>}
    {!analysis&&<p className="cr-tip">采集证据仅供核对，不是正式报告。</p>}
 
-   <ReportDocument markdown={displayMarkdown}/>{!analysis&&<LazyDetails className="cr-report-raw" summary="查看原始 Markdown">{()=><pre>{result.markdown}</pre>}</LazyDetails>}
+   {analysis&&<LazyDetails key={result.operationId} className="cr-report-evidence" summary="内部证据核对">{()=> <ReportEvidence markdown={result.markdown}/>}</LazyDetails>}
+   <ReportDocument markdown={displayMarkdown}/>
+   {!analysis&&<LazyDetails className="cr-report-raw" summary="查看原始 Markdown">{()=><pre>{result.markdown}</pre>}</LazyDetails>}
  </section>;
 });

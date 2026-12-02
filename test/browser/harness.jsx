@@ -35,7 +35,12 @@ async function rpc(channel,endpoint,payload,signal){
  calls.push({channel,endpoint,payload:structuredClone(payload)});
  if(endpoint==='configuration-load'){if(settings.holdConfigurationLoad)await gate('configuration');return settings.failConfigurationLoad?fail('工作目录配置读取失败'):ok(structuredClone(workspaceConfigurations.get(sessions[payload.sessionId].cwd)||null));}
  if(endpoint==='configuration-save'){if(settings.failConfigurationSave)return fail('工作目录配置保存失败');workspaceConfigurations.set(sessions[payload.sessionId].cwd,structuredClone(payload.configuration));return ok(payload.configuration);}
- if(endpoint==='runtime-info')return ok(info());
+ if(endpoint==='runtime-info')return ok(settings.reportHistory?{...info(),capabilities:{...info().capabilities,reportHistory:true}}:info());
+ if(endpoint==='report-history-list'||endpoint==='report-history-open'){
+  const entries=settings.reportHistory?.[sessions[payload.sessionId].cwd]||[];
+  if(endpoint==='report-history-list')return ok({reports:entries.map(({markdown,...entry})=>entry)});
+  const entry=entries.find(entry=>entry.id===payload.id);return entry?ok(entry):fail('正式报告已不可用');
+ }
  if(endpoint==='generate-cancel')return ok({operationId:payload.operationId,cancelRequested:true,status:'pending'});
  if(endpoint==='preview-cancel'){const task=captureTasks.get(payload.operationId);if(!task||task.sessionId!==payload.sessionId)return fail('采集任务不存在');task.status='stopped';task.error={code:'code-report/capture-stopped',message:'fixture 采集已取消'};if(task.value)previews.delete(task.value.previewId);return ok({operationId:payload.operationId,status:'stopped'});}
  if(endpoint==='result'){

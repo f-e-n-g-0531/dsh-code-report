@@ -4,6 +4,10 @@ import {apply,inject} from '../index.mjs';
 import {createClientRpc} from '../src/client-rpc.mjs';
 import {createHandler} from '../src/host.mjs';
 import {readFileSync} from 'node:fs';
+import {mkdir,mkdtemp,realpath,rm} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {saveWorkspaceReport} from '../src/workspace-report.mjs';
 import {PACKAGE_NAME,PROTOCOL_VERSION} from '../src/protocol.mjs';
 test('refs RPC forwards per-repository SSH directory unchanged',async()=>{
  let observed;
@@ -24,7 +28,7 @@ test('all failed host endpoints satisfy strict Connection failure envelope',asyn
   assert.equal(wire.result.ok,false);assert.equal(typeof failure.code,'string');assert.equal(typeof failure.message,'string');assert.ok(failure.details&&typeof failure.details==='object'&&!Array.isArray(failure.details));
   return wire.result;
  }}});
- for(const endpoint of ['discover','preview','generate','progress','release-preview','invalid'])await assert.rejects(rpc(endpoint,{sessionId:'missing'}),/当前会话工作区不可用|无效请求/);
+ for(const endpoint of ['discover','preview','generate','progress','release-preview','report-history-list','report-history-open','invalid'])await assert.rejects(rpc(endpoint,{sessionId:'missing'}),/当前会话工作区不可用|无效请求/);
 });
 test('runtime identity is available without a workspace, but update checks are not an RPC',async()=>{
  const handler=createHandler({});
@@ -32,9 +36,26 @@ test('runtime identity is available without a workspace, but update checks are n
  const {ok,value}=await handler('runtime-info',{});
  assert.equal(ok,true);
  assert.equal(value.packageName,PACKAGE_NAME);assert.equal(value.runningVersion,version);assert.equal(value.protocol,PROTOCOL_VERSION);
- assert.deepEqual(value.capabilities,{asyncPreview:true,asyncGenerate:true});
+ assert.deepEqual(value.capabilities,{asyncPreview:true,asyncGenerate:true,reportHistory:true});
  const removed=await handler('check-update',{});
  assert.equal(removed.ok,false);assert.match(removed.error.message,/无效请求/);
+});
+test('history endpoints bind the saved report to the session workspace',async t=>{
+ const root=await mkdtemp(path.join(await realpath(os.tmpdir()),'report-history-rpc-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const a=path.join(root,'a'),b=path.join(root,'b');await mkdir(a);await mkdir(b);
+ const saved=await saveWorkspaceReport(a,'# 工作区 A\n\n## 本次比较范围\n\n- 只在 A 中存在');
+ let dispatches=0;const sessions=new Map([['a',{header:{cwd:a}}],['b',{header:{cwd:b}}]]);
+ const handler=createHandler({sessions,llm:{stream(){dispatches++;throw Error('must not call model');}}});
+ const listing=await handler('report-history-list',{sessionId:'a',cwd:b});
+ assert.equal(listing.ok,true);assert.equal(listing.value.reports.length,1);
+ const id=listing.value.reports[0].id;assert.equal(id,path.basename(saved.path));
+ assert.deepEqual(Object.keys(listing.value.reports[0]).sort(),['id','savedAt','sizeBytes']);
+ assert.match((await handler('report-history-open',{sessionId:'a',id})).value.markdown,/只在 A 中存在/);
+ assert.deepEqual((await handler('report-history-list',{sessionId:'b',cwd:a})).value.reports,[]);
+ assert.equal((await handler('report-history-open',{sessionId:'b',id,cwd:a})).ok,false);
+ assert.equal((await handler('report-history-open',{sessionId:'a',id:'../'+id})).ok,false);
+ assert.equal(dispatches,0);
 });
 test('client explains HTTP 405 and does not retry',async()=>{let calls=0;const rpc=createClientRpc({rpc:{async call(){calls++;throw new Error('transport failure for /code-report-rpc/runtime-info: HTTP 405');}}});await assert.rejects(rpc('runtime-info',{}),e=>/插件后台连接失败/.test(e.message)&&/HTTP 405/.test(e.message)&&/只刷新页面不会重载后台/.test(e.message));assert.equal(calls,1);});
 test('client reports fetch interruption phase without retry or unsafe restart advice',async()=>{let calls=0;const rpc=createClientRpc({rpc:{async call(){calls++;throw new TypeError('Failed to fetch');}}});await assert.rejects(rpc('preview-start',{}),error=>/preview-start/.test(error.message)&&/尚未确认/.test(error.message)&&/不要直接重启/.test(error.message)&&error.cause?.message==='Failed to fetch');assert.equal(calls,1);});
