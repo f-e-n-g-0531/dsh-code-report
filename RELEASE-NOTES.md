@@ -1,3 +1,9 @@
+# DSH Code Report v1.10.4
+
+新版 DSH 使用插件作用域内的 RPC 接口，只有已验证的所有者可以访问报告。旧版继续使用原有的注册方式。
+
+已在 DSH 0.2.3-alpha.2 至 0.3.0-rc.3 的 7 个版本上完成隔离兼容检查。未验证完整桌面交互。
+
 # DSH Code Report v1.10.3
 
 - 将 npm 与 GitHub Release 拆为独立发布作业，分别记录 `npm-release` 和 `dsh-code-report-release` 的部署。

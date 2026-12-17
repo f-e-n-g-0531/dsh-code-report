@@ -20,6 +20,15 @@ test('host registration declares webServer and registers route through plugin ow
  const values={effect:fn=>fn(),webServer:{register(value){route=value;}},connection:{register(owner,channel,fn){handler=fn;return owner.effect(()=>owner.webServer.register({kind:'prefix',path:channel}));}}};
  const ctx=new Proxy(values,{get(target,key){if(key!=='effect'&&!allowed.has(key))throw new Error('cannot get property without inject: '+String(key));return target[key];}});apply(ctx);assert.equal(route.path,'/code-report-rpc');const result=await handler('runtime-info',{});assert.equal(result.ok,true);assert.equal(typeof result.value.runningVersion,'string');
 });
+test('split authentication binds the scoped RPC handler and rejects missing or guest identities',async()=>{
+ let handler;
+ apply({connection:{rpc:{handle(channel,fn){assert.equal(channel,'/code-report-rpc');handler=fn;}}}});
+ for(const peer of [undefined,{}, {principal:{kind:'guest'}}]){
+  const denied=await handler('runtime-info',{},undefined,peer);
+  assert.equal(denied.error.code,'code-report/forbidden');
+ }
+ assert.equal((await handler('runtime-info',{},undefined,{principal:{kind:'owner'}})).ok,true);
+});
 test('all failed host endpoints satisfy strict Connection failure envelope',async()=>{
  const handler=createHandler({sessions:{get(){return undefined;}},sessionPersistence:{async stat(){return undefined;}}});
  const rpc=createClientRpc({rpc:{async call(channel,endpoint,payload){
